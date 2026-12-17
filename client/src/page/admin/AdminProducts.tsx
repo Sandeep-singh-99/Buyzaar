@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Search, Edit, Trash2, MoreHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AddProductDialog } from '@/components/admin/AddProductDialog';
@@ -32,7 +32,7 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from "@/components/ui/pagination";
-import { useDeleteProductById, useGetProducts } from '@/api/productApi';
+import { useAdminInventory, useDeleteProductById, useGetProducts } from '@/api/productApi';
 
 export default function AdminProducts() {
   const [search, setSearch] = useState('');
@@ -49,6 +49,7 @@ export default function AdminProducts() {
   const { mutate: deleteProductById } = useDeleteProductById();
 
   const products = data?.products || [];
+  const inventory = useAdminInventory(products.map(product => product.id));
   const totalPages = data?.total ? Math.ceil(data.total / limit) : 1;
 
   const handleDeleteProduct = (id: string) => {
@@ -91,6 +92,7 @@ export default function AdminProducts() {
                   Image
                 </TableHead>
                 <TableHead>Name</TableHead>
+                <TableHead>Inventory</TableHead>
                 <TableHead>Category</TableHead>
                 <TableHead>Price</TableHead>
                 <TableHead>Sales Price</TableHead>
@@ -102,7 +104,7 @@ export default function AdminProducts() {
               {/* Loading */}
               {isLoading && (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center py-6">
+                  <TableCell colSpan={7} className="text-center py-6">
                     Loading products...
                   </TableCell>
                 </TableRow>
@@ -111,7 +113,7 @@ export default function AdminProducts() {
               {/* Error */}
               {isError && (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center text-destructive py-6">
+                  <TableCell colSpan={7} className="text-center text-destructive py-6">
                     Failed to load products
                   </TableCell>
                 </TableRow>
@@ -136,6 +138,20 @@ export default function AdminProducts() {
                       <div className="text-xs text-muted-foreground">
                         ID: {product.id}
                       </div>
+                    </TableCell>
+
+                    <TableCell className="tabular-nums">
+                      {inventory.data?.[product.id] ? (
+                        <>
+                          <div className="font-medium">
+                            {inventory.data[product.id].available === 0 ? "Out of stock" :
+                              inventory.data[product.id].available + " available"}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {inventory.data[product.id].on_hand} on hand · {inventory.data[product.id].reserved} reserved
+                          </div>
+                        </>
+                      ) : inventory.isLoading ? "Loading…" : "Unavailable"}
                     </TableCell>
 
                     <TableCell>
@@ -184,7 +200,7 @@ export default function AdminProducts() {
               {/* Empty */}
               {!isLoading && products.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center py-6 text-muted-foreground">
+                  <TableCell colSpan={7} className="text-center py-6 text-muted-foreground">
                     No products found
                   </TableCell>
                 </TableRow>

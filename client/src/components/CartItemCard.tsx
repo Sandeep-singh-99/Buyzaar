@@ -1,22 +1,19 @@
-import React from "react";
+import { linePaise } from "@/lib/checkout";
 import { Link } from "react-router-dom";
 import { Trash2 } from "lucide-react";
 import type { ICartItem } from "@/types/product";
-import { useAppDispatch } from "@/hooks/hooks";
-import { updateQuantity } from "@/redux/slice/cartSlice";
-import { useDeleteCartItem } from "@/api/cartApi";
+import { useAvailability } from "@/api/productApi";
+import { useChangeQuantity, useDeleteCartItem } from "@/api/cartApi";
 import { QuantitySelector } from "./QuantitySelector";
 import { Button } from "./ui/button";
 
 export function CartItemCard({ item }: { item: ICartItem }) {
-  const dispatch = useAppDispatch();
   const { product, quantity } = item;
 
   const { mutate: deleteItem, isPending: isDeleting } = useDeleteCartItem();
 
-  const handleQuantityChange = (newQuantity: number) => {
-    dispatch(updateQuantity({ id: product.id, quantity: newQuantity }));
-  };
+  const { data: available } = useAvailability(product.id);
+  const change = useChangeQuantity(product.id);
 
   const handleRemove = () => {
     deleteItem(product.id);
@@ -72,13 +69,18 @@ export function CartItemCard({ item }: { item: ICartItem }) {
         <div className="flex justify-between items-end mt-4">
           <QuantitySelector
             quantity={quantity}
-            onChange={handleQuantityChange}
+            min={change.isPending ? quantity : 1}
+            max={change.isPending ? quantity : available ?? quantity}
+            onChange={(next) => change.mutate(next)}
           />
+          {available !== undefined && quantity > available && (
+            <span className="text-xs text-destructive">{available} available</span>
+          )}
 
           <div className="flex items-center gap-4">
             <span className="font-semibold hidden sm:inline-block">
               Total:{" "}
-              {Number(product.sales_price).toLocaleString("en-IN", {
+              {(linePaise(item) / 100).toLocaleString("en-IN", {
                 style: "currency",
                 currency: "INR",
               })}

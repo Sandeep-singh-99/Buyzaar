@@ -1,21 +1,19 @@
+from decimal import Decimal
+from uuid import UUID
 from datetime import datetime
 from typing import List, Optional, Any
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from app.model.payment import PaymentStatus
 
 
 class PaymentCreate(BaseModel):
-    order_id: Optional[str] = None
-    orderId: Optional[str] = None
-    user_id: Optional[str] = None
-    userId: Optional[str] = None
-    amount: float
-    customer_name: Optional[str] = None
-    customerName: Optional[str] = None
-    customer_email: Optional[str] = None
-    customerEmail: Optional[str] = None
-    customer_phone: Optional[str] = None
-    customerPhone: Optional[str] = None
+    order_id: UUID
+    user_id: str = Field(min_length=1)
+    amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+    customer_name: str
+    customer_email: str
+    customer_phone: str
+    expires_at: AwareDatetime
 
 
 class PaymentOut(BaseModel):
@@ -25,7 +23,6 @@ class PaymentOut(BaseModel):
     amount: float
     provider: str
     transaction_id: Optional[str] = None
-    payment_session_id: Optional[str] = None
     status: PaymentStatus
     created_at: datetime
 

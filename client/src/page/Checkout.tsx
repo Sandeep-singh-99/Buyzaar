@@ -1,3 +1,4 @@
+import { basketTotal, linePaise } from "@/lib/checkout";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { CreditCard, Truck, ShieldCheck, Loader2 } from "lucide-react";
@@ -31,10 +32,6 @@ const getImageUrl = (product: any) => {
   return "/placeholder.png";
 };
 
-const getItemPrice = (product: any) => {
-  return product?.sales_price ?? product?.price ?? 0;
-};
-
 export default function Checkout() {
   const { items } = useAppSelector((state) => state.cart);
   const checkoutMutation = useCheckout();
@@ -59,17 +56,13 @@ export default function Checkout() {
     setFormData((prev) => ({ ...prev, country: value }));
   };
 
-  const subtotal = (items || []).reduce(
-    (total, item) =>
-      total + getItemPrice(item?.product) * (item?.quantity || 1),
-    0,
-  );
-  const shipping = subtotal > 1000 ? 0 : 99.0;
-  const tax = subtotal * 0.18;
-  const total = subtotal + shipping + tax;
+  const subtotal = basketTotal(items);
+  const total = subtotal;
+
 
   const handlePlaceOrder = (e: React.FormEvent) => {
     e.preventDefault();
+    if (checkoutMutation.isPending) return;
 
     const orderPayload: IOrderCreatePayload = {
       shipping_address: {
@@ -269,7 +262,7 @@ export default function Checkout() {
             <CardContent className="p-6">
               <div className="space-y-4 mb-6 max-h-[300px] overflow-y-auto pr-2">
                 {items.map((item) => {
-                  const price = getItemPrice(item?.product);
+                  const amount = linePaise(item) / 100;
                   const imageUrl = getImageUrl(item?.product);
                   const name = item?.product?.name || "Product";
                   return (
@@ -293,7 +286,7 @@ export default function Checkout() {
                         </p>
                       </div>
                       <div className="font-medium text-sm">
-                        {Number(price * item.quantity).toLocaleString("en-IN", {
+                        {amount.toLocaleString("en-IN", {
                           style: "currency",
                           currency: "INR",
                         })}
@@ -314,23 +307,6 @@ export default function Checkout() {
                       currency: "INR",
                     })}
                   </span>
-                </div>
-                <div className="flex justify-between text-muted-foreground">
-                  <span>GST / Tax (18%)</span>
-                  <span>
-                    {Number(tax).toLocaleString("en-IN", {
-                      style: "currency",
-                      currency: "INR",
-                    })}
-                  </span>
-                </div>
-                <div className="flex justify-between text-muted-foreground">
-                  <span>Shipping</span>
-                  {shipping === 0 ? (
-                    <span className="text-emerald-500 font-medium">Free</span>
-                  ) : (
-                    <span>₹{shipping.toFixed(2)}</span>
-                  )}
                 </div>
               </div>
 

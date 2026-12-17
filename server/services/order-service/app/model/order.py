@@ -90,3 +90,15 @@ class OrderItem(Base):
 
     order = relationship("Order", back_populates="items")
 
+
+
+class Checkout(Base):
+    """Persist the request identity before contacting any downstream service."""
+    __tablename__ = "checkouts"
+    user_id = Column(String, primary_key=True)
+    key = Column(String, primary_key=True)
+    fingerprint = Column(String(64), nullable=False)
+    order_id = Column(String, nullable=False, unique=True)
+    expires_at = Column(DateTime(timezone=True))
+    session_id = Column(String)
+    mode = Column(String)

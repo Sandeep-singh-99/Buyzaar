@@ -10,6 +10,7 @@ import { useEffect } from "react";
 
 interface ApiErrorResponse {
     message: string;
+    detail?: string;
 }
 
 export const useAddToCart = () => {
@@ -19,12 +20,12 @@ export const useAddToCart = () => {
             const response = await axiosClient.post("/api/carts/add-cart-item", data)
             return response.data;
         },
-        onSuccess: (data: ICart) => {
+        onSuccess: () => {
             toast.success("Item added to cart!");
             queryClient.invalidateQueries({ queryKey: ["cart"] });
         },
         onError: (error: AxiosError<ApiErrorResponse>) => {
-            const errorMessage = error.response?.data?.message || error.message;
+            const errorMessage = error.response?.data?.detail || error.response?.data?.message || error.message;
             toast.error(errorMessage);
         }
     })
@@ -65,6 +66,16 @@ export const useFetchCartProducts = (enabled: boolean = true) => {
 }
 
 
+export function useChangeQuantity(productId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (quantity: number) =>
+      axiosClient.patch("/api/carts/quantity/" + encodeURIComponent(productId) + "/" + quantity),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["cart"] }),
+    onError: () => toast.error("Could not update quantity. Check available stock."),
+  });
+}
+
 export const useDeleteCartItem = () => {
   const queryClient = useQueryClient();
   return useMutation<ICart, AxiosError<ApiErrorResponse>, string>({
@@ -72,12 +83,12 @@ export const useDeleteCartItem = () => {
       const response = await axiosClient.delete(`/api/carts/delete-cart-item/${product_id}`)
       return response.data;
     },
-    onSuccess: (data: ICart) => {
+    onSuccess: () => {
       toast.success("Item deleted from cart!");
       queryClient.invalidateQueries({ queryKey: ["cart"] });
     },
     onError: (error: AxiosError<ApiErrorResponse>) => {
-      const errorMessage = error.response?.data?.message || error.message;
+      const errorMessage = error.response?.data?.detail || error.response?.data?.message || error.message;
       toast.error(errorMessage);
     }
   })

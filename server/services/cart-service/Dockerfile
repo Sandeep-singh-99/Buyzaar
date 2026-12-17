@@ -18,6 +18,8 @@ RUN uv pip install --no-cache -r requirements.txt
 # 5. Copy the shared utilities and the actual app code
 COPY shared ./shared
 COPY services/cart-service/app ./app
+COPY services/cart-service/alembic ./alembic
+COPY services/cart-service/alembic.ini ./alembic.ini
 
 EXPOSE 8000
 

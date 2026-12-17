@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.db.database import engine, Base
 from app.model.order import Order, OrderItem
-from app.route.order_route import router as order_router
+from app.route.order_route import internal, router as order_router
 
 app = FastAPI(
     title="Order Service API",
@@ -28,6 +28,8 @@ async def on_startup():
     # Ensure database tables exist
     Base.metadata.create_all(bind=engine)
 
+
+app.include_router(internal)
 
 # Mount router under /orders and /api/v1/orders
 app.include_router(order_router, prefix="/orders", tags=["Orders"])

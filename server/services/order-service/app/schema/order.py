@@ -91,8 +91,10 @@ class OrderStatusUpdate(BaseModel):
 
 
 class PaymentStatusCallback(BaseModel):
-    status: str = Field(..., description="SUCCESS or FAILED from Payment Gateway/Webhook")
-    transaction_id: Optional[str] = None
+    status: str = Field(pattern="^(SUCCESS|FAILED)$")
+    amount: Decimal
+    user_id: str
+    transaction_id: str
 
 
 class AdminOrderResponse(BaseModel):
@@ -155,4 +157,4 @@ class OrderHistoryResponse(BaseModel):
     items: List[OrderHistoryItemResponse]
     shippingAddress: OrderHistoryAddressSchema
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True)

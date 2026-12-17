@@ -1,4 +1,4 @@
-import React from "react";
+import { basketTotal } from "@/lib/checkout";
 import { Link } from "react-router-dom";
 import { ShoppingBag, ArrowRight, ShieldCheck } from "lucide-react";
 import { useAppSelector } from "@/hooks/hooks";
@@ -25,16 +25,9 @@ export default function Cart() {
     return <CartPageSkeleton />;
   }
 
-  const subtotal = items.reduce(
-    (total, item) =>
-      total +
-      Number(item.product.sales_price || item.product.price || 0) *
-        item.quantity,
-    0,
-  );
-  const shipping = subtotal > 100 ? 0 : 15.0;
-  const tax = subtotal * 0.08; // 8% tax
-  const total = subtotal + shipping + tax;
+  const subtotal = basketTotal(items);
+  const total = subtotal;
+
 
   if (items.length === 0) {
     return (
@@ -89,29 +82,6 @@ export default function Cart() {
                   })}
                 </span>
               </div>
-              <div className="flex justify-between text-muted-foreground">
-                <span>Estimated Tax (8%)</span>
-                <span>
-                  {Number(tax).toLocaleString("en-IN", {
-                    style: "currency",
-                    currency: "INR",
-                  })}
-                </span>
-              </div>
-              <div className="flex justify-between text-muted-foreground">
-                <span>Shipping</span>
-                {shipping === 0 ? (
-                  <span className="text-emerald-500 font-medium">Free</span>
-                ) : (
-                  <span>
-                    {Number(shipping).toLocaleString("en-IN", {
-                      style: "currency",
-                      currency: "INR",
-                    })}
-                  </span>
-                )}
-              </div>
-
               <Separator />
 
               <div className="flex justify-between font-bold text-lg">

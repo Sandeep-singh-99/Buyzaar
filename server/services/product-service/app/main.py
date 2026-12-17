@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from app.inventory import router as inventory_router
 from fastapi.middleware.cors import CORSMiddleware
 from app.model.product import Product, ProductImage, TrendingProduct
 from app.route.product_route import router as product_route
@@ -24,6 +25,7 @@ async def on_startup():
     print("Creating database tables...")
     Base.metadata.create_all(bind=engine)
 
+app.include_router(inventory_router)
 app.include_router(product_route, prefix="/api/products", tags=["products"])
 
 @app.get("/")

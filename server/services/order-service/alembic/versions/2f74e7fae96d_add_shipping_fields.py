@@ -29,6 +29,7 @@ def upgrade() -> None:
     op.add_column('orders', sa.Column('shipping_country', sa.String(), nullable=True))
     op.add_column('orders', sa.Column('shipping_phone', sa.String(), nullable=True))
     op.add_column('orders', sa.Column('shipping_email', sa.String(), nullable=True))
+    op.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS status VARCHAR DEFAULT 'pending'")
     op.alter_column('orders', 'status',
                existing_type=sa.VARCHAR(),
                nullable=False,

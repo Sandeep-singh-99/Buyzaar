@@ -1,3 +1,4 @@
+import { useAvailability } from "@/api/productApi";
 import React, { lazy, Suspense, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import {
@@ -32,6 +33,7 @@ const ProductCard = lazy(() => import("@/components/ProductCard"));
 export default function ProductDetail() {
   const { id } = useParams<{ id: string }>();
 
+  const { data: available, isError: stockError } = useAvailability(id);
   const [activeImage, setActiveImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const { mutate: addToCartMutation, isPending: isAddingToCart } =
@@ -162,7 +164,7 @@ export default function ProductDetail() {
             </span>
             <span className="text-muted-foreground">|</span>
             <span className="text-sm font-medium text-emerald-500">
-              In Stock (10)
+              {stockError ? "Stock unavailable" : available === undefined ? "Checking stock…" : available ? available + " available" : "Out of stock"}
             </span>
           </div>
 
@@ -204,7 +206,7 @@ export default function ProductDetail() {
               <QuantitySelector
                 quantity={quantity}
                 onChange={setQuantity}
-                max={10}
+                max={available || 1}
               />
             </div>
             <div className="flex flex-col gap-2 flex-1 justify-end">
@@ -212,7 +214,7 @@ export default function ProductDetail() {
                 size="lg"
                 className="w-full h-12 text-base shadow-lg shadow-primary/20"
                 onClick={handleAddToCart}
-                disabled={isAddingToCart}
+                disabled={isAddingToCart || !available || quantity > available}
               >
                 <ShoppingCart className="mr-2 h-5 w-5" />
                 {isAddingToCart ? "Adding..." : "Add to Cart"}
@@ -376,7 +378,7 @@ export default function ProductDetail() {
                             User {review.user_id.substring(0, 5)}
                           </div>
                           <div className="text-xs text-muted-foreground">
-                            Verified Purchase •{" "}
+                            Verified Purchase â€¢{" "}
                             {new Date(review.created_at).toLocaleDateString()}
                           </div>
                         </div>

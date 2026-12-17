@@ -1,3 +1,4 @@
+import { InventoryField } from "./InventoryField";
 import React, { useState, useEffect, type ChangeEvent } from "react";
 import { Loader, UploadCloud, X } from "lucide-react";
 import MDEditor from "@uiw/react-md-editor";
@@ -23,7 +24,7 @@ import {
 } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useTheme } from "@/components/theme-provider";
-import { useUpdateProductById } from "@/api/productApi";
+import { useAdminInventory, useUpdateProductById } from "@/api/productApi";
 import type { Product } from "@/types/product";
 
 interface EditProductDialogProps {
@@ -45,6 +46,9 @@ export function EditProductDialog({ product, open, onOpenChange }: EditProductDi
     product_description: "",
   });
 
+  const stockQuery = useAdminInventory(open && product ? [product.id] : []);
+  const inventory = product ? stockQuery.data?.[product.id] : undefined;
+  const [draft, setDraft] = useState<{ value: string; original: number } | null>(null);
   const { mutate, isPending } = useUpdateProductById();
 
   // Resolve system theme to actual light/dark for MDEditor
@@ -56,6 +60,7 @@ export function EditProductDialog({ product, open, onOpenChange }: EditProductDi
       : theme;
 
   useEffect(() => {
+    setDraft(null);
     if (product) {
       setFormData({
         product_name: product.name || "",
@@ -104,6 +109,10 @@ export function EditProductDialog({ product, open, onOpenChange }: EditProductDi
     data.append("product_name", formData.product_name);
     data.append("product_brand", formData.product_brand);
     data.append("product_price", formData.product_price);
+    if (draft && Number(draft.value) !== draft.original) {
+      data.append("stock", draft.value);
+      data.append("expected_stock", String(draft.original));
+    }
     data.append("sales_price", formData.sales_price);
     data.append("product_category", formData.product_category);
     data.append("product_description", formData.product_description || "");
@@ -116,6 +125,12 @@ export function EditProductDialog({ product, open, onOpenChange }: EditProductDi
     mutate(
       { id: product.id, formData: data },
       {
+        onError: error => {
+          if (error.response?.status === 409) {
+            setDraft(null);
+            stockQuery.refetch();
+          }
+        },
         onSuccess: () => {
           onOpenChange(false);
         },
@@ -127,7 +142,7 @@ export function EditProductDialog({ product, open, onOpenChange }: EditProductDi
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="min-w-3xl max-h-[90vh] flex flex-col p-0">
+      <DialogContent className="w-[calc(100%-2rem)] sm:max-w-3xl max-h-[90dvh] flex flex-col p-0">
         <DialogHeader className="px-6 py-4 border-b">
           <DialogTitle>Edit Product</DialogTitle>
           <DialogDescription>
@@ -163,7 +178,7 @@ export function EditProductDialog({ product, open, onOpenChange }: EditProductDi
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="product_price">Regular Price ($)</Label>
+                <Label htmlFor="product_price">Regular Price (₹)</Label>
                 <Input
                   id="product_price"
                   type="number"
@@ -176,7 +191,7 @@ export function EditProductDialog({ product, open, onOpenChange }: EditProductDi
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="sales_price">Sale Price ($)</Label>
+                <Label htmlFor="sales_price">Sale Price (₹)</Label>
                 <Input
                   id="sales_price"
                   type="number"
@@ -187,6 +202,18 @@ export function EditProductDialog({ product, open, onOpenChange }: EditProductDi
                   onChange={handleChange}
                 />
               </div>
+
+              {inventory ? (
+                <InventoryField inventory={inventory} value={draft?.value ?? String(inventory.on_hand)}
+                  onChange={value => setDraft({ value, original: draft?.original ?? inventory.on_hand })} />
+              ) : (
+                <div className="md:col-span-2 rounded-lg border p-4 text-sm" role="status">
+                  {stockQuery.isLoading ? "Loading inventory…" : (
+                    <>Inventory unavailable. <Button type="button" variant="link"
+                      onClick={() => stockQuery.refetch()}>Retry</Button></>
+                  )}
+                </div>
+              )}
 
               <div className="space-y-2 md:col-span-2">
                 <Label htmlFor="product_category">Category</Label>

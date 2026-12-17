@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Float, ForeignKey, DateTime, Boolean
+from sqlalchemy import Integer, CheckConstraint, Index, Column, String, Float, ForeignKey, DateTime, Boolean
 from sqlalchemy.orm import relationship
 from uuid import uuid4
 from datetime import datetime
@@ -61,3 +61,20 @@ class TrendingProduct(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     product = relationship("Product", back_populates="trending_products")
+
+class Inventory(Base):
+    __tablename__ = "inventory"
+    product_id = Column(String, ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
+    on_hand = Column(Integer, nullable=False)
+    __table_args__ = (CheckConstraint("on_hand >= 0"),)
+
+
+class Reservation(Base):
+    __tablename__ = "reservations"
+    order_id = Column(String, primary_key=True)
+    product_id = Column(String, ForeignKey("inventory.product_id", ondelete="CASCADE"), primary_key=True)
+    quantity = Column(Integer, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    state = Column(String, nullable=False, default="held")
+    __table_args__ = (CheckConstraint("quantity > 0"),
+                      Index("ix_active_holds", "product_id", "state", "expires_at"))

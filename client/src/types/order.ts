@@ -49,24 +49,6 @@ export interface IOrderCreateResponse {
   payment_mode?: string;
 }
 
-export interface IPaymentCreatePayload {
-  order_id: string;
-  user_id: string;
-  amount: number;
-  customer_name?: string;
-  customer_email?: string;
-  customer_phone?: string;
-}
-
-export interface IPaymentResponse {
-  payment_session_id: string;
-  payment_mode?: string;
-  order_id: string;
-  transaction_id?: string;
-  status: string;
-}
-
-
 export interface IOrderSummary {
   order_id: string;
   order_number: string;

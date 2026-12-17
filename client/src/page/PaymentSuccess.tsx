@@ -3,33 +3,27 @@ import { useSearchParams, Link } from 'react-router-dom';
 import { CheckCircle2, ShoppingBag, FileText, Loader2, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
-import { useAppDispatch } from '@/hooks/hooks';
-import { clearCart } from '@/redux/slice/cartSlice';
 import { useFetchOrderDetails, useVerifyPayment } from '@/api/payment.api';
 import { useQueryClient } from '@tanstack/react-query';
 
 export default function PaymentSuccess() {
   const [searchParams] = useSearchParams();
-  const dispatch = useAppDispatch();
   const queryClient = useQueryClient();
 
   const orderId = searchParams.get('order_id') || searchParams.get('orderId') || '';
-  const txId = searchParams.get('tx_id') || searchParams.get('transaction_id') || '';
-
-  const { data: verifyData, isLoading: isVerifying } = useVerifyPayment(orderId, !!orderId);
-  const { data: orderDetails, isLoading: isOrderLoading, refetch: refetchOrderDetails } = useFetchOrderDetails(orderId, !!orderId);
-
-  useEffect(() => {
-    // Clear purchased cart items in Redux & invalidates cache
-    dispatch(clearCart());
-    queryClient.invalidateQueries({ queryKey: ['cart'] });
-  }, [dispatch, queryClient]);
+  const validId = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(orderId);
+  const { data: verifyData, isLoading: isVerifying, refetch, isError } = useVerifyPayment(orderId, validId);
+  const settled = validId && !isError && verifyData?.status === 'SUCCESS' && !verifyData.sync_pending;
+  const { data: orderDetails, isLoading: isOrderLoading, refetch: refreshOrder } =
+    useFetchOrderDetails(orderId, !!settled);
+  const confirmed = settled && ['confirmed', 'shipped', 'delivered'].includes(orderDetails?.status ?? '');
 
   useEffect(() => {
-    if (verifyData) {
-      refetchOrderDetails();
+    if (settled) {
+      queryClient.invalidateQueries({ queryKey: ['user-order-history'] });
+      queryClient.invalidateQueries({ queryKey: ['cart'] });
     }
-  }, [verifyData, refetchOrderDetails]);
+  }, [settled, queryClient]);
 
   if (isVerifying || isOrderLoading) {
     return (
@@ -51,9 +45,27 @@ export default function PaymentSuccess() {
     );
   }
 
-  const isPaymentSuccess = verifyData?.status === 'SUCCESS' || orderDetails?.payment_status === 'confirmed';
+  if (validId && !confirmed && verifyData?.status !== 'FAILED') {
+    const review = orderDetails?.status === 'payment_review';
+    const paid = verifyData?.status === 'SUCCESS';
+    return (
+      <div className="container mx-auto max-w-lg px-4 py-16">
+        <Card className="text-center p-6">
+          <CardTitle>{review ? 'Payment received · Order under review' :
+            paid ? 'Payment received · Confirming your order' :
+            isError ? 'Payment status unavailable' : 'Payment pending'}</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            {review ? 'Stock was unavailable when payment arrived. Contact support with your order ID.' :
+              'Please check again before starting another payment. Your cart will update after confirmation.'}
+          </p>
+          <p className="font-mono text-sm break-all">{orderId}</p>
+          <Button onClick={() => settled ? refreshOrder() : refetch()}>Check again</Button>
+        </Card>
+      </div>
+    );
+  }
 
-  if (!isPaymentSuccess) {
+  if (!confirmed) {
     return (
       <div className="container mx-auto px-4 py-16 flex justify-center items-center min-h-[70vh]">
         <Card className="max-w-md w-full border-destructive/20 shadow-lg text-center p-6">
@@ -81,7 +93,7 @@ export default function PaymentSuccess() {
               </div>
             </div>
             <p className="text-xs text-muted-foreground leading-relaxed text-center">
-              If amount was debited from your account, it will be refunded or credited within 2-3 business days. Please contact support if you need assistance.
+              If you were charged, contact support with your order ID before trying again.
             </p>
           </CardContent>
 
@@ -129,16 +141,16 @@ export default function PaymentSuccess() {
                 <span className="font-medium font-mono">{orderDetails.order_number}</span>
               </div>
             )}
-            {(txId || verifyData?.transaction_id) && (
+            {(verifyData?.transaction_id) && (
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Transaction ID:</span>
-                <span className="font-medium font-mono">{txId || verifyData?.transaction_id}</span>
+                <span className="font-medium font-mono">{verifyData?.transaction_id}</span>
               </div>
             )}
             <div className="flex justify-between pt-2 border-t border-border/50">
               <span className="text-muted-foreground font-semibold">Total Amount:</span>
               <span className="font-bold text-base text-foreground">
-                ₹{orderDetails?.total_amount ? Number(orderDetails.total_amount).toFixed(2) : 'Paid'}
+                â‚¹{orderDetails?.total_amount ? Number(orderDetails.total_amount).toFixed(2) : 'Paid'}
               </span>
             </div>
           </div>

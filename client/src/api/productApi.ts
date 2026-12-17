@@ -5,6 +5,7 @@ import type { IProducts, ProductQueryParams, Product } from "@/types/product";
 import { toast } from "sonner";
 
 interface ApiErrorResponse {
+  detail?: string;
   message: string;
 }
 
@@ -27,7 +28,7 @@ export const useCreateProduct = () => {
       );
       return response.data;
     },
-    onSuccess: (data: IProducts) => {
+    onSuccess: () => {
       toast.success("Product created Successfully!");
       queryClient.invalidateQueries({ queryKey: ["products"] });
     },
@@ -104,6 +105,7 @@ export const useDeleteProductById = () => {
       toast.success("Product deleted successfully!");
       queryClient.invalidateQueries({ queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["product", id] });
+      queryClient.invalidateQueries({ queryKey: ["availability", id] });
     },
     onError: (error: AxiosError<ApiErrorResponse>) => {
       const errorMessage = error.response?.data.message || error.message;
@@ -130,11 +132,14 @@ export const useUpdateProductById = () => {
     },
     onSuccess: (_data, { id }: { id: string; formData: FormData }) => {
       toast.success("Product updated successfully!");
+      queryClient.invalidateQueries({ queryKey: ["admin-inventory"] });
       queryClient.invalidateQueries({ queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["product", id] });
+      queryClient.invalidateQueries({ queryKey: ["availability", id] });
     },
     onError: (error: AxiosError<ApiErrorResponse>) => {
-      const errorMessage = error.response?.data.message || error.message;
+      const detail = error.response?.data.detail;
+      const errorMessage = typeof detail === "string" ? detail : error.response?.data.message || error.message;
       toast.error(errorMessage);
     },
   });
@@ -233,4 +238,40 @@ export const useSearchProducts = ({
     gcTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
-};
+};
+
+export function useAvailability(id?: string) {
+  return useQuery({
+    queryKey: ["availability", id],
+    enabled: !!id,
+    queryFn: async () => {
+      const { data } = await axiosClient.get<{ available: number }>(
+        "/api/products/availability/" + encodeURIComponent(id!)
+      );
+      return data.available;
+    },
+    refetchInterval: 30000,
+  });
+}
+
+export interface Inventory {
+  on_hand: number;
+  reserved: number;
+  available: number;
+}
+
+export function useAdminInventory(ids: string[]) {
+  return useQuery({
+    queryKey: ["admin-inventory", ids],
+    enabled: ids.length > 0,
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      ids.forEach(id => params.append("ids", id));
+      const { data } = await axiosClient.get<Record<string, Inventory>>(
+        "/api/products/admin/inventory", { params }
+      );
+      return data;
+    },
+    refetchInterval: 30000,
+  });
+}

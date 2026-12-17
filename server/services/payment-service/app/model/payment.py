@@ -23,3 +23,10 @@ class Payment(Base):
     payment_session_id = Column(String, nullable=True)
     status = Column(SQLEnum(PaymentStatus), default=PaymentStatus.PENDING, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class CheckoutJob(Base):
+    """One durable provider check or undelivered result per checkout."""
+    __tablename__ = "checkout_jobs"
+    order_id = Column(String, primary_key=True)
+    due_at = Column(DateTime, index=True, nullable=False)

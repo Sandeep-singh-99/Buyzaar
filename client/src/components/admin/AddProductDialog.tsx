@@ -1,3 +1,4 @@
+import { InventoryField } from "./InventoryField";
 import React, { useState, type ChangeEvent } from "react";
 import { Loader, Plus, UploadCloud, X } from "lucide-react";
 import MDEditor from "@uiw/react-md-editor";
@@ -37,6 +38,7 @@ export function AddProductDialog() {
     product_name: "",
     product_brand: "",
     product_price: "",
+    stock: "0",
     sales_price: "",
     product_category: "",
     product_description: "",
@@ -85,6 +87,7 @@ export function AddProductDialog() {
     data.append("product_name", formData.product_name);
     data.append("product_brand", formData.product_brand);
     data.append("product_price", formData.product_price);
+    data.append("stock", formData.stock || "0");
     data.append("sales_price", formData.sales_price);
     data.append("product_category", formData.product_category);
     data.append("product_description", formData.product_description || "");
@@ -103,6 +106,7 @@ export function AddProductDialog() {
           product_name: "",
           product_brand: "",
           product_price: "",
+          stock: "0",
           sales_price: "",
           product_category: "",
           product_description: "",
@@ -118,7 +122,7 @@ export function AddProductDialog() {
           <Plus className="mr-2 h-4 w-4" /> Add Product
         </Button>
       </DialogTrigger>
-      <DialogContent className="min-w-3xl max-h-[90vh] flex flex-col p-0">
+      <DialogContent className="w-[calc(100%-2rem)] sm:max-w-3xl max-h-[90dvh] flex flex-col p-0">
         <DialogHeader className="px-6 py-4 border-b">
           <DialogTitle>Add New Product</DialogTitle>
           <DialogDescription>
@@ -154,7 +158,7 @@ export function AddProductDialog() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="product_price">Regular Price ($)</Label>
+                <Label htmlFor="product_price">Regular Price (₹)</Label>
                 <Input
                   id="product_price"
                   type="number"
@@ -167,7 +171,7 @@ export function AddProductDialog() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="sales_price">Sale Price ($)</Label>
+                <Label htmlFor="sales_price">Sale Price (₹)</Label>
                 <Input
                   id="sales_price"
                   type="number"
@@ -178,6 +182,9 @@ export function AddProductDialog() {
                   onChange={handleChange}
                 />
               </div>
+
+              <InventoryField value={formData.stock}
+                onChange={stock => setFormData(previous => ({ ...previous, stock }))} />
 
               <div className="space-y-2 md:col-span-2">
                 <Label htmlFor="product_category">Category</Label>

@@ -15,3 +15,7 @@ class Cart(Base):
 
     created_at = Column(String, default=lambda: datetime.utcnow().isoformat())
     updated_at = Column(String, default=lambda: datetime.utcnow().isoformat(), onupdate=lambda: datetime.utcnow().isoformat())
+
+class Purchase(Base):
+    __tablename__ = "applied_purchases"
+    order_id = Column(String, primary_key=True)

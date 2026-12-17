@@ -64,9 +64,8 @@ export default function Checkout() {
       total + getItemPrice(item?.product) * (item?.quantity || 1),
     0,
   );
-  const shipping = subtotal > 1000 ? 0 : 99.0;
-  const tax = subtotal * 0.18;
-  const total = subtotal + shipping + tax;
+  const total = subtotal;
+
 
   const handlePlaceOrder = (e: React.FormEvent) => {
     e.preventDefault();
@@ -314,23 +313,6 @@ export default function Checkout() {
                       currency: "INR",
                     })}
                   </span>
-                </div>
-                <div className="flex justify-between text-muted-foreground">
-                  <span>GST / Tax (18%)</span>
-                  <span>
-                    {Number(tax).toLocaleString("en-IN", {
-                      style: "currency",
-                      currency: "INR",
-                    })}
-                  </span>
-                </div>
-                <div className="flex justify-between text-muted-foreground">
-                  <span>Shipping</span>
-                  {shipping === 0 ? (
-                    <span className="text-emerald-500 font-medium">Free</span>
-                  ) : (
-                    <span>₹{shipping.toFixed(2)}</span>
-                  )}
                 </div>
               </div>
 

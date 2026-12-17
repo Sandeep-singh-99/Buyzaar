@@ -1,17 +1,18 @@
 from fastapi import APIRouter, HTTPException, Depends, status, UploadFile, status, Request, File, Form, Query
 from typing import Optional, List
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.exc import IntegrityError
 from fastapi.concurrency import run_in_threadpool
 from app.db.database import get_db
-from app.model.product import Product, ProductImage
+from app.inventory import update_inventory
+from app.model.product import Product, ProductImage, Inventory, Reservation
 from shared.cloudinary import delete_image, upload_multiple_images
 from shared.dependencies import get_current_user, TokenData
 from fastapi.encoders import jsonable_encoder
 from shared.redis.client import get_redis
 from shared.config import CACHE_TTL_SHORT, CACHE_TTL_LONG, CACHE_TTL_RAG, RAG_SYNC_CACHE_KEY
-from app.core.inngest import inngest_client
+from app.core.inngest import emit_product_event
 import json
 import asyncio
 from typing import List
@@ -29,6 +30,7 @@ async def create_product(
     product_description: str = Form(...),
     product_details: str = Form(...),
     product_category: str = Form(...),
+    stock: int = Form(0, ge=0, le=2147483647),
     images: List[UploadFile] = File(...),
     db: Session = Depends(get_db),
     current_user: TokenData = Depends(get_current_user)
@@ -50,6 +52,8 @@ async def create_product(
         )
 
         db.add(new_product)
+        db.flush()
+        db.add(Inventory(product_id=new_product.id, on_hand=stock))
         db.flush()
 
         for image in images:
@@ -82,14 +86,7 @@ async def create_product(
         db.commit()
         db.refresh(new_product)
 
-        await inngest_client.send(
-            {
-                "name": "product.created",
-                "data": {
-                    "product_id": str(new_product.id)
-                }
-            }
-        )
+        await emit_product_event("product.created", str(new_product.id))
 
         # Clear generic caches that might be affected by a new product
         get_redis().delete("featured_products")
@@ -263,6 +260,9 @@ async def get_product_details(product_id: str, db: Session = Depends(get_db)):
 async def update_product(
     product_id: str,
     request: Request,
+    stock: Optional[int] = Form(None, ge=0, le=2147483647),
+    expected_stock: Optional[int] = Form(None, ge=0, le=2147483647),
+    restock: int = Form(0, ge=0, le=2147483647),
     product_name: Optional[str] = Form(None),
     product_brand: Optional[str] = Form(None),
     product_price: Optional[float] = Form(None, ge=0.0),
@@ -281,6 +281,8 @@ async def update_product(
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
+    if stock is not None or restock:
+        update_inventory(db, product_id, stock, expected_stock, restock)
     if product_name is not None: product.product_name = product_name
     if product_brand is not None: product.product_brand = product_brand
     if product_price is not None: product.product_price = product_price
@@ -314,14 +316,7 @@ async def update_product(
     db.commit()
     db.refresh(product)
 
-    await inngest_client.send(
-        {
-            "name": "product.updated",
-            "data": {
-                "product_id": str(product.id)
-            }
-        }
-    )
+    await emit_product_event("product.updated", str(product.id))
 
     response_data = {
         "id": product.id,
@@ -590,6 +585,10 @@ async def delete_product(product_id: str, db: Session = Depends(get_db), current
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
+    db.get(Inventory, product_id, with_for_update=True)
+    if db.query(Reservation).filter_by(product_id=product_id, state="held").filter(
+            Reservation.expires_at > func.now()).first():
+        raise HTTPException(409, "Product has an active reservation")
     delete_tasks = [run_in_threadpool(delete_image, img.public_id) for img in product.images]
     await asyncio.gather(*delete_tasks, return_exceptions=True)
 
@@ -598,14 +597,7 @@ async def delete_product(product_id: str, db: Session = Depends(get_db), current
     db.delete(product)
     db.commit()
 
-    await inngest_client.send(
-        {
-            "name": "product.deleted",
-            "data": {
-                "product_id": product_id_value
-            }
-        }
-    )
+    await emit_product_event("product.deleted", product_id_value)
 
     # Invalidate Cache
     get_redis().delete(f"product_details:{product_id}")

@@ -1,4 +1,8 @@
-from fastapi import APIRouter, Depends, status, Request, Query, Form, HTTPException
+from datetime import datetime, timezone
+from pydantic import BaseModel
+from shared.internal import require_service
+from app.model.cart import Purchase
+from fastapi import Path, APIRouter, Depends, status, Request, Query, Form, HTTPException
 from typing import List, Optional
 from sqlalchemy.orm import Session
 from fastapi.encoders import jsonable_encoder
@@ -28,6 +32,13 @@ async def add_cart_item(
     if response.status_code != 200:
         raise HTTPException(status_code=404, detail="Product not found")
 
+    async with httpx.AsyncClient() as client:
+        availability = await client.get(
+            f"http://product-service:8000/api/products/availability/{cart_item.product_id}"
+        )
+    if availability.status_code != 200:
+        raise HTTPException(503, "Could not check stock")
+
     # CHECK EXISTING ITEM
     existing_item = (
         db.query(Cart)
@@ -35,8 +46,12 @@ async def add_cart_item(
             Cart.user_id == current_user.user_id,
             Cart.product_id == cart_item.product_id,
         )
-        .first()
+        .with_for_update().first()
     )
+
+    remaining = availability.json()["available"]
+    if (existing_item.quantity if existing_item else 0) + cart_item.quantity > remaining:
+        raise HTTPException(409, f"Only {remaining} available, including items in your cart.")
 
     # UPDATE QUANTITY
     if existing_item:
@@ -53,7 +68,7 @@ async def add_cart_item(
         user_id=current_user.user_id,
         product_id=cart_item.product_id,
         quantity=cart_item.quantity,
-        price=cart_item.price,
+        price=response.json()["sales_price"],
     )
 
     db.add(new_cart_item)
@@ -137,6 +152,22 @@ async def get_cart_items(
     return response_data
 
 
+@router.patch("/quantity/{product_id}/{quantity}")
+def change_quantity(product_id: str, quantity: int = Path(ge=1), db: Session = Depends(get_db),
+                    user: TokenData = Depends(get_current_user)):
+    row = db.query(Cart).filter_by(user_id=user.user_id, product_id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Cart item not found")
+    if quantity > row.quantity:
+        response = httpx.get(f"http://product-service:8000/api/products/availability/{product_id}")
+        if not response.is_success or quantity > response.json()["available"]:
+            raise HTTPException(409, "Insufficient stock")
+    row.quantity = quantity
+    db.commit()
+    get_redis().delete(f"cart:{user.user_id}")
+    return {"quantity": quantity}
+
+
 @router.delete("/delete-cart-item/{product_id}")
 async def delete_cart_item(
     product_id: str,
@@ -175,18 +206,31 @@ async def clear_cart(
     return {"message": "Cart cleared"}
 
 
-@router.delete("/user/{user_id}")
-@router.delete("/cart/user/{user_id}")
-async def clear_user_cart_by_id(
-    user_id: str,
-    db: Session = Depends(get_db),
-):
-    db.query(Cart).filter(Cart.user_id == user_id).delete()
-    db.commit()
+class PurchasedItems(BaseModel):
+    user_id: str
+    quantities: dict[str, int]
+    created_at: datetime
 
-    try:
-        get_redis().delete(f"cart:{user_id}")
-    except Exception as e:
-        print(f"Redis delete error: {e}")
 
-    return {"message": f"Cart cleared for user {user_id}"}
+internal = APIRouter(prefix="/internal", dependencies=[Depends(require_service("ORDER"))])
+
+
+@internal.post("/purchases/{order_id}")
+def apply_purchase(order_id: str, purchase: PurchasedItems, db: Session = Depends(get_db)):
+    rows = db.query(Cart).filter(Cart.user_id == purchase.user_id,
+        Cart.product_id.in_(purchase.quantities)).order_by(Cart.id).with_for_update().all()
+    if not db.get(Purchase, order_id):
+        cutoff = purchase.created_at.astimezone(timezone.utc).replace(tzinfo=None)
+        remaining = purchase.quantities.copy()
+        for row in rows:
+            if datetime.fromisoformat(row.created_at) > cutoff:
+                continue
+            removed = min(remaining[row.product_id], row.quantity)
+            remaining[row.product_id] -= removed
+            row.quantity -= removed
+            if row.quantity == 0:
+                db.delete(row)
+        db.add(Purchase(order_id=order_id))
+        db.commit()
+    get_redis().delete(f"cart:{purchase.user_id}")
+    return {"applied": True}

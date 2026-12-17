@@ -22,7 +22,7 @@ class CashfreeClient:
     async def create_order(
         order_id: str,
         user_id: str,
-        amount: float,
+        amount: Decimal,
         expires_at: str,
         customer_name: Optional[str] = "Customer",
         customer_email: Optional[str] = "customer@example.com",
@@ -35,6 +35,7 @@ class CashfreeClient:
         frontend = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
         body = {
             "order_id": order_id,
+            # Cashfree expects a JSON number. Amounts are bounded to 10 digits and two decimals.
             "order_amount": float(amount),
             "order_currency": "INR",
             "order_expiry_time": expires_at,
@@ -65,8 +66,13 @@ class CashfreeClient:
             elif response.status_code in (200, 201):
                 data = response.json()
             else:
+                logger.error(
+                    "Cashfree create_order failed (%s): %s",
+                    response.status_code,
+                    response.text,
+                )
                 raise HTTPException(502, "Could not start payment")
-            validate_order(data, order_id, Decimal(str(amount)))
+            validate_order(data, order_id, amount)
             if not data.get("payment_session_id"):
                 raise HTTPException(502, "Missing payment session")
             return {

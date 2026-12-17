@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.model.product import Inventory, Product, Reservation
 from shared.dependencies import TokenData, get_current_user
+from shared.money import MAX_AMOUNT, rupees
 from shared.internal import require_service
 
 router = APIRouter()
@@ -80,30 +81,44 @@ def reserve(order_id: UUID, basket: Basket, db: Session = Depends(get_db)):
     # Consistent lock ordering prevents deadlocks for overlapping baskets.
     stocks = db.query(Inventory).filter(Inventory.product_id.in_(quantities)).order_by(
         Inventory.product_id).with_for_update().all()
-    if len(stocks) != len(quantities):
-        raise HTTPException(409, "An item is unavailable. Please update your cart.")
-    existing = db.query(Reservation).filter_by(order_id=str(order_id)).all()
-    now = datetime.utcnow()
-    if existing:
-        if ({r.product_id: r.quantity for r in existing} != quantities
-                or any(r.state != "held" or r.expires_at <= now for r in existing)):
-            raise HTTPException(409, "Reservation is no longer valid")
-        return {"expires_at": existing[0].expires_at.replace(tzinfo=timezone.utc)}
-    expiry = now + timedelta(minutes=15)
     products = {x.id: x for x in db.query(Product).filter(Product.id.in_(quantities))}
+    if len(products) != len(quantities):
+        raise HTTPException(404, "A product no longer exists. Please update your cart.")
+    if len(stocks) != len(quantities):
+        raise HTTPException(409, "An item is out of stock. Please update your cart.")
+    existing = {r.product_id: r for r in db.query(Reservation).filter_by(order_id=str(order_id))}
+    now = datetime.utcnow()
+    expiry = now + timedelta(minutes=15)
+    if existing:
+        if ({key: r.quantity for key, r in existing.items()} != quantities
+                or any(r.state != "held" or r.expires_at <= now for r in existing.values())):
+            raise HTTPException(409, "Reservation is no longer valid")
+        expiry = next(iter(existing.values())).expires_at
+    # One grouped query for the basket, independent of the number of line items.
+    held = dict(db.query(Reservation.product_id, func.sum(Reservation.quantity)).filter(
+        Reservation.product_id.in_(quantities), Reservation.state == "held",
+        Reservation.expires_at > now).group_by(Reservation.product_id).all())
     items = []
+    total = 0
     for stock in stocks:
         product = products[stock.product_id]
         qty = quantities[stock.product_id]
-        remaining = available(db, stock)
-        if remaining < qty:
-            raise HTTPException(409, f"{product.product_name}: {remaining} available. Update your cart.")
-        db.add(Reservation(order_id=str(order_id), product_id=product.id,
-                           quantity=qty, expires_at=expiry))
+        previous = existing.get(product.id)
+        price = rupees(previous.unit_price if previous and previous.unit_price is not None
+                        else product.sales_price)
+        total += qty * price
+        if price <= 0 or total > MAX_AMOUNT:
+            raise HTTPException(409, "Invalid price or order total exceeds the payment limit.")
+        if not previous:
+            remaining = stock.on_hand - held.get(product.id, 0)
+            if remaining < qty:
+                raise HTTPException(409, f"{product.product_name}: {remaining} available. Update your cart.")
+            db.add(Reservation(order_id=str(order_id), product_id=product.id,
+                               quantity=qty, expires_at=expiry, unit_price=price))
         image = next((i for i in product.images if i.is_primary), next(iter(product.images), None))
         items.append(dict(product_id=product.id, product_name=product.product_name,
                           product_image=image.image_url if image else None,
-                          quantity=qty, price=product.sales_price))
+                          quantity=qty, price=str(price)))
     db.commit()
     return {"items": items, "expires_at": expiry.replace(tzinfo=timezone.utc)}
 

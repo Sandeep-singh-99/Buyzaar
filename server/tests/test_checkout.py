@@ -7,6 +7,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from decimal import Decimal
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,6 +44,20 @@ def stack(tmp_path_factory):
                     cursor.execute("CREATE DATABASE test_" + name)
                 conn.close()
                 patch.setenv("DATABASE_URL_" + name.upper() + "_SERVICE", server.get_uri("test_" + name).replace("postgresql:", "postgresql+psycopg2:"))
+                if name in ("product", "cart"):
+                    prior = {"product": "a49dce984f21", "cart": "d239da17c0ad"}[name]
+                    subprocess.run([sys.executable, "-m", "alembic", "upgrade", prior],
+                                   cwd=path, check=True)
+                    legacy = psycopg2.connect(server.get_uri("test_" + name))
+                    with legacy, legacy.cursor() as cursor:
+                        if name == "product":
+                            cursor.execute("""INSERT INTO products
+                                (id, product_name, product_brand, product_category, product_price, sales_price)
+                                VALUES ('legacy', 'Pen', 'Test', 'Office', 2.675, 1.005)""")
+                        else:
+                            cursor.execute("""INSERT INTO carts (id, user_id, product_id, quantity, price)
+                                VALUES ('legacy', 'old', 'legacy', 1, 1.005)""")
+                    legacy.close()
                 subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
                                cwd=path, check=True)
                 # Each service has its own top-level app package.
@@ -128,14 +143,14 @@ def test_payment_recovery(stack, monkeypatch, outcome):
         db.add(cart.model.Cart(user_id="buyer", product_id=key, quantity=3, price=12.5))
         db.commit()
     monkeypatch.setattr(cart.route, "get_redis", Mock())
-    provider = pay.route.CashfreeClient
+    provider = pay.route.checkout.CashfreeClient
     cf_id = uuid4().hex
     create = AsyncMock(return_value=dict(cf_order_id=cf_id, order_status="ACTIVE",
                                          payment_session_id="session"))
     monkeypatch.setattr(provider, "create_order", create)
 
     def call(service, path, payload=None):
-        target = {order.route.PRODUCT: product, order.route.PAYMENT: pay, order.route.CART: cart}[service]
+        target = {order.route.checkout.PRODUCT: product, order.route.checkout.PAYMENT: pay, order.route.checkout.CART: cart}[service]
         response = target.client.post("/internal/" + path, headers=headers_for("ORDER"), json=payload)
         if response.status_code == 409:
             from fastapi import HTTPException
@@ -143,14 +158,15 @@ def test_payment_recovery(stack, monkeypatch, outcome):
         assert response.is_success, response.text
         return response.json()
 
-    monkeypatch.setattr(order.route, "post", call)
-    response = order.client.post("/orders", json={"items": [{"product_id": key, "quantity": 1}],
+    monkeypatch.setattr(order.route.checkout, "post", call)
+    request_key = {"Idempotency-Key": str(uuid4())}
+    response = order.client.post("/orders", headers=request_key, json={"items": [{"product_id": key, "quantity": 1}],
                                                    "user_id": "other", "amount": 1})
     assert response.status_code == 201, response.text
     oid = response.json()["order"]["id"]
     assert create.await_args.kwargs["amount"] == 12.5
     assert create.await_args.kwargs["user_id"] == "buyer"
-    resumed = order.client.post("/orders", json={"items": [{"product_id": key, "quantity": 1}]})
+    resumed = order.client.post("/orders", headers=request_key, json={"items": [{"product_id": key, "quantity": 1}]})
     assert resumed.json()["order"]["id"] == oid
     assert create.await_count == 1
     verify = "/payments/verify/" + oid
@@ -164,6 +180,17 @@ def test_payment_recovery(stack, monkeypatch, outcome):
     assert pay.client.post(verify).status_code == 409
     data.update(order_amount=12.5, order_status="ACTIVE")
     assert pay.client.post(verify).json()["status"] == "PENDING"
+    # Failed signed attempts must not close the still-active provider order.
+    body = json.dumps({"data": {"order": {"order_id": oid},
+                                 "payment": {"cf_payment_id": "try1", "payment_status": "FAILED"}}}).encode()
+    signed = base64.b64encode(hmac.digest(b"test-only-key", b"123" + body, "sha256")).decode()
+    for _ in range(2):
+        result = pay.client.post("/webhook/cashfree", content=body,
+            headers={"x-webhook-timestamp": "123", "x-webhook-signature": signed})
+        assert result.status_code == 200
+    with pay.db() as db:
+        assert db.query(pay.model.AttemptEvent).filter_by(order_id=oid).count() == 1
+        assert db.query(pay.model.Payment).filter_by(order_id=oid).one().status.value == "PENDING"
     if outcome == "late":
         with product.db() as db:
             db.query(product.model.Reservation).filter_by(order_id=oid).one().expires_at = datetime.utcnow()
@@ -198,6 +225,14 @@ def test_payment_recovery(stack, monkeypatch, outcome):
     asyncio.run(worker.process_job(oid))
     asyncio.run(worker.process_job(oid))  # repeated delivery after lost acknowledgement
     assert not pay.client.post(verify).json()["sync_pending"]
+    if outcome == "paid":
+        data.update(order_status="EXPIRED")
+        asyncio.run(worker.reconcile(oid))
+        assert pay.client.post(verify).json()["status"] == "SUCCESS"
+        retry = order.client.post("/orders", headers=request_key,
+                                  json={"items": [{"product_id": key, "quantity": 1}]})
+        assert retry.json()["order"]["id"] == oid
+        assert retry.json()["payment_session_id"] is None
     expected = {"paid": "confirmed", "late": "payment_review", "expired": "payment_failed"}
     assert order.client.get("/orders/" + oid).json()["status"] == expected[outcome]
     with cart.db() as db:
@@ -234,3 +269,122 @@ def test_admin_inventory(stack):
         product.route.update_inventory(db, key, 3, 8)
         db.commit()
     assert product.client.get(url).json()[key]["available"] == 0
+
+
+def test_retry_after_lost_reservation_and_price_change(stack, monkeypatch):
+    from fastapi import HTTPException
+    from shared.dependencies import TokenData, get_current_user
+    from shared.internal import headers_for
+    product, order = stack.product, stack.order
+    buyer = TokenData(user_id="retry", email="retry@example.org", role="USER")
+    order.client.app.dependency_overrides[get_current_user] = lambda: buyer
+    first, second = seed(product), seed(product)
+    with product.db() as db:
+        db.get(product.model.Product, first).sales_price = Decimal("1.005")
+        db.get(product.model.Product, second).sales_price = Decimal("0.10")
+        db.get(product.model.Inventory, second).on_hand = 3
+        db.commit()
+    headers = {"Idempotency-Key": str(uuid4())}
+    basket = {"items": [{"product_id": first, "quantity": 1}, {"product_id": second, "quantity": 3}]}
+    paths = []
+
+    def call(service, path, payload):
+        paths.append(path)
+        if service == order.route.checkout.PAYMENT:
+            assert payload["amount"] == "1.31"
+            return {"payment_session_id": "session", "payment_mode": "sandbox"}
+        result = product.client.post("/internal/" + path, headers=headers_for("ORDER"), json=payload)
+        assert result.is_success, result.text
+        if len(paths) == 1:
+            raise HTTPException(503, "Response lost")
+        return result.json()
+
+    monkeypatch.setattr(order.route.checkout, "post", call)
+    assert order.client.post("/orders", headers=headers, json=basket).status_code == 503
+    with product.db() as db:
+        db.get(product.model.Product, first).sales_price = Decimal("50.00")
+        db.commit()
+    result = order.client.post("/orders", headers=headers, json=basket)
+    assert result.status_code == 201, result.text
+    assert result.json()["order"]["total_amount"] == "1.31"
+    assert len(paths) == 3 and paths[0] == paths[1] and paths[2] == "payments"
+    assert product.client.get(f"/api/products/availability/{first}").json()["available"] == 0
+
+
+def test_concurrent_checkout_and_key_scope(stack, monkeypatch):
+    from shared.dependencies import TokenData, get_current_user
+    order = stack.order
+    buyer = TokenData(user_id="one", email="one@example.org", role="USER")
+    order.client.app.dependency_overrides[get_current_user] = lambda: buyer
+    key = str(uuid4())
+    calls = []
+
+    def call(service, path, payload):
+        calls.append(path)
+        if path == "payments":
+            return {"payment_session_id": payload["order_id"], "payment_mode": "sandbox"}
+        return {"expires_at": (datetime.utcnow() + timedelta(minutes=15)).isoformat() + "Z",
+                "items": [{"product_id": "x", "product_name": "Pen", "price": "0.10", "quantity": 1}]}
+
+    monkeypatch.setattr(order.route.checkout, "post", call)
+
+    def buy(identity, quantity=1):
+        return order.client.post("/orders", headers={"Idempotency-Key": identity},
+                                 json={"items": [{"product_id": "x", "quantity": quantity}]})
+
+    with ThreadPoolExecutor(2) as pool:
+        one, two = pool.map(buy, [key, key])
+    assert one.status_code == two.status_code == 201
+    assert one.json() == two.json()
+    assert len(calls) == 2
+    assert buy(key, 2).status_code == 409
+    assert buy("invalid").status_code == 422
+    another = buy(str(uuid4()))
+    assert another.json()["order"]["id"] != one.json()["order"]["id"]
+    buyer.user_id = "two"
+    assert buy(key).json()["order"]["user_id"] == "two"
+    assert len(calls) == 6
+
+
+def test_missing_product_and_outage(stack, monkeypatch):
+    from shared.internal import headers_for
+    from fastapi import HTTPException
+    import httpx
+    result = stack.product.client.post(f"/internal/reservations/{uuid4()}",
+        headers=headers_for("ORDER"), json={"quantities": {"missing": 1}})
+    assert result.status_code == 404
+    post = stack.order.route.checkout.post
+    monkeypatch.setattr(httpx, "post", Mock(return_value=result))
+    with pytest.raises(HTTPException) as missing:
+        post(stack.order.route.checkout.PRODUCT, "reservations/test")
+    assert missing.value.status_code == 404
+    monkeypatch.setattr(httpx, "post", Mock(side_effect=httpx.ReadTimeout("timeout")))
+    with pytest.raises(HTTPException) as timeout:
+        post(stack.order.route.checkout.PRODUCT, "reservations/test")
+    assert timeout.value.status_code == 503
+
+
+def test_money_and_state_rules(stack):
+    from shared.money import rupees
+    assert rupees("1.005") == Decimal("1.01")
+    assert rupees("1.004") == Decimal("1.00")
+    for invalid in ("NaN", "-0.01", "100000000.00"):
+        with pytest.raises(ValueError):
+            rupees(invalid)
+    status = stack.payment.model.PaymentStatus
+    transition = stack.worker.next_status
+    for state in ("ACTIVE", "UNKNOWN", None, "PENDING"):
+        assert transition(status.PENDING, state) == status.PENDING
+    for state in ("EXPIRED", "TERMINATED"):
+        assert transition(status.PENDING, state) == status.FAILED
+        assert transition(status.SUCCESS, state) == status.SUCCESS
+    assert transition(status.FAILED, "PAID") == status.SUCCESS
+
+
+def test_legacy_prices_migrate_to_decimal(stack):
+    with stack.product.db() as db:
+        item = db.get(stack.product.model.Product, "legacy")
+        assert item.product_price == Decimal("2.68")
+        assert item.sales_price == Decimal("1.01")
+    with stack.cart.db() as db:
+        assert db.get(stack.cart.model.Cart, "legacy").price == Decimal("1.01")

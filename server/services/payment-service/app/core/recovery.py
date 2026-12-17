@@ -6,6 +6,8 @@ from fastapi import HTTPException
 
 from app.core.cashfree import CashfreeClient, validate_order
 from app.core.http_client import deliver
+from app.repositories import payments
+from app.services.states import next_status
 from app.db.database import SessionLocal
 from app.model.payment import CheckoutJob, Payment, PaymentStatus
 
@@ -25,8 +27,7 @@ async def reconcile(order_id):
             if (payment.status != PaymentStatus.PENDING or payment.payment_session_id
                     or payment.created_at > datetime.utcnow() - timedelta(minutes=16)):
                 raise
-            payment.status = PaymentStatus.FAILED
-            db.merge(CheckoutJob(order_id=order_id, due_at=datetime.utcnow()))
+            payments.queue_result(db, payment, PaymentStatus.FAILED)
             db.commit()
             return
     with SessionLocal() as db:
@@ -34,20 +35,14 @@ async def reconcile(order_id):
         if not payment:
             raise HTTPException(404, "Unknown payment")
         validate_order(data, order_id, payment.amount)
-        if payment.status == PaymentStatus.SUCCESS:
+        target = next_status(payment.status, data.get("order_status"))
+        if target == payment.status:
             return
-        state = data.get("order_status")
-        if state == "PAID":
-            payment.status = PaymentStatus.SUCCESS
-        elif state in ("EXPIRED", "TERMINATED"):
-            if payment.status == PaymentStatus.FAILED:
-                return
-            payment.status = PaymentStatus.FAILED
-        else:
-            return  # An unsuccessful attempt can still be retried on an active order.
-        payment.transaction_id = str(data["cf_order_id"])
-        # The result and its delivery instruction commit atomically.
-        db.merge(CheckoutJob(order_id=order_id, due_at=datetime.utcnow()))
+        provider_id = str(data["cf_order_id"])
+        if payment.transaction_id and payment.transaction_id != provider_id:
+            raise HTTPException(409, "Provider identifier does not match checkout")
+        payment.transaction_id = provider_id
+        payments.queue_result(db, payment, target)
         db.commit()
 
 

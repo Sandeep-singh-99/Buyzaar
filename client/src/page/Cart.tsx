@@ -1,3 +1,4 @@
+import { basketTotal } from "@/lib/checkout";
 import { Link } from "react-router-dom";
 import { ShoppingBag, ArrowRight, ShieldCheck } from "lucide-react";
 import { useAppSelector } from "@/hooks/hooks";
@@ -24,13 +25,7 @@ export default function Cart() {
     return <CartPageSkeleton />;
   }
 
-  const subtotal = items.reduce(
-    (total, item) =>
-      total +
-      Number(item.product.sales_price || item.product.price || 0) *
-        item.quantity,
-    0,
-  );
+  const subtotal = basketTotal(items);
   const total = subtotal;
 
 

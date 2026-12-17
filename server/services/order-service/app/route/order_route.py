@@ -1,20 +1,16 @@
 from math import ceil
 
-from fastapi import APIRouter, Depends, HTTPException, status, Request, Query
+from fastapi import Header, APIRouter, Depends, HTTPException, status, Request, Query
 from sqlalchemy.orm import Session
-from typing import List, Optional
-from datetime import datetime, timezone, timedelta
-import uuid
-import logging
-from decimal import Decimal
+from typing import List
+from uuid import UUID
 
 from app.db.database import get_db
-from app.model.order import Order, OrderItem, PaymentStatus
+from app.model.order import Order
 from app.schema.order import (
     OrderCreate,
     OrderResponse,
     OrderCreateResponse,
-    OrderStatusUpdate,
     PaymentStatusCallback,
     AdminOrderResponse,
     AdminOrderSummaryPage,
@@ -22,20 +18,13 @@ from app.schema.order import (
     OrderHistoryItemResponse,
     OrderHistoryAddressSchema,
 )
-from app.core.http_client import post, PRODUCT, CART, PAYMENT
+from app.services import checkout
 from shared.internal import require_service
 from shared.dependencies import get_current_user, TokenData
 
-logger = logging.getLogger("order_service")
 
 router = APIRouter()
 internal = APIRouter(prefix="/internal", dependencies=[Depends(require_service("PAYMENT"))])
-
-
-def generate_order_number() -> str:
-    today_str = datetime.utcnow().strftime("%Y%m%d")
-    unique_suffix = uuid.uuid4().hex[:6].upper()
-    return f"ORD-{today_str}-{unique_suffix}"
 
 
 @router.post(
@@ -53,120 +42,11 @@ def generate_order_number() -> str:
 )
 def create_order(
     order_data: OrderCreate,
+    checkout_key: UUID = Header(alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: TokenData = Depends(get_current_user)
 ):
-    if not current_user.user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User identity could not be verified from token"
-        )
-
-    if not order_data.items:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Order must contain at least one item"
-        )
-
-    quantities = {}
-    for item in order_data.items:
-        quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
-    sa = order_data.shipping_address
-    if sa and sa.address_line2:
-        sa.address_line1 = f"{sa.address_line1}, {sa.address_line2}"
-        sa.address_line2 = None
-    # Resume the same checkout after a network error without holding stock twice.
-    recent = db.query(Order).filter(
-        Order.user_id == current_user.user_id, Order.status == "pending",
-        Order.created_at >= datetime.now(timezone.utc) - timedelta(minutes=15)
-    ).order_by(Order.created_at.desc()).first()
-    if recent and {i.product_id: i.quantity for i in recent.items} == quantities:
-        if (recent.shipping_address or {}) == (sa.model_dump() if sa else {}):
-            try:
-                hold = post(PRODUCT, f"reservations/{recent.id}", {"quantities": quantities})
-            except HTTPException as exc:
-                if exc.status_code != 409:
-                    raise
-            else:
-                return start_payment(recent, current_user, hold["expires_at"])
-
-    order_id = str(uuid.uuid4())
-    hold = post(PRODUCT, f"reservations/{order_id}", {"quantities": quantities})
-    validated_items = hold["items"]
-    total_amount = Decimal("0.00")
-    for item in validated_items:
-        price = Decimal(str(item["price"])).quantize(Decimal("0.01"))
-        if price <= 0:
-            post(PRODUCT, f"reservations/{order_id}/release")
-            raise HTTPException(409, "Product pricing unavailable")
-        item["price"] = price
-        item["subtotal"] = price * item["quantity"]
-        total_amount += item["subtotal"]
-
-    order_number = generate_order_number()
-
-    try:
-        new_order = Order(
-            id=order_id,
-            user_id=current_user.user_id,
-            order_number=order_number,
-            total_amount=total_amount,
-            payment_status=PaymentStatus.PENDING,
-            status="pending",
-            shipping_name=sa.name if sa else None,
-            shipping_address1=sa.address_line1 if sa else None,
-            shipping_city=sa.city if sa else None,
-            shipping_state=sa.state if sa else None,
-            shipping_postal_code=sa.postal_code if sa else None,
-            shipping_country=sa.country if sa else "India",
-            shipping_phone=sa.phone if sa else None,
-            shipping_email=sa.email if sa else None,
-        )
-        db.add(new_order)
-        db.flush()  # Populates new_order.id
-
-        # Create OrderItem records
-        for v_item in validated_items:
-            order_item = OrderItem(
-                order_id=new_order.id,
-                product_id=v_item["product_id"],
-                product_name=v_item["product_name"],
-                product_image=v_item["product_image"],
-                price=v_item["price"],
-                quantity=v_item["quantity"],
-                subtotal=v_item["subtotal"]
-            )
-            db.add(order_item)
-
-        db.commit()
-        db.refresh(new_order)
-        logger.info(f"Order created successfully: id={new_order.id}, order_number={order_number}")
-
-    except Exception as e:
-        db.rollback()
-        post(PRODUCT, f"reservations/{order_id}/release")
-        logger.error(f"Failed to create order transaction: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to save order to database"
-        )
-
-    return start_payment(new_order, current_user, hold["expires_at"])
-
-
-def start_payment(order, user, expires_at):
-    # Only this authenticated, owner-scoped order can supply a payment snapshot.
-    result = post(PAYMENT, "payments", {
-        "order_id": order.id, "user_id": user.user_id,
-        "amount": str(order.total_amount), "expires_at": expires_at,
-        "customer_name": order.shipping_name or user.email,
-        "customer_email": order.shipping_email or user.email,
-        "customer_phone": order.shipping_phone or "9999999999",
-    })
-    return OrderCreateResponse(
-        message="Checkout ready", order=order,
-        payment_session_id=result["payment_session_id"], payment_mode=result["payment_mode"]
-    )
+    return checkout.checkout(db, order_data, current_user, str(checkout_key))
 
 
 @router.get(
@@ -413,39 +293,7 @@ async def get_order_by_id(
 
 @internal.post("/orders/{id}/payment-status")
 def update_payment_status(id: str, payload: PaymentStatusCallback, db: Session = Depends(get_db)):
-    order = db.query(Order).filter_by(id=id).with_for_update().one_or_none()
-    if not order:
-        raise HTTPException(404, "Order not found")
-    if payload.amount != order.total_amount or payload.user_id != order.user_id:
-        raise HTTPException(409, "Payment does not match order")
-    if order.status == "payment_review":
-        return {"state": "payment_review"}
-    if payload.status == "FAILED":
-        if order.status == "pending":
-            post(PRODUCT, f"reservations/{id}/release")
-            order.status = "payment_failed"
-            order.payment_status = PaymentStatus.CANCELLED
-            db.commit()
-        return {"state": order.status}
-    if order.payment_status != PaymentStatus.CONFIRMED:
-        try:
-            post(PRODUCT, f"reservations/{id}/confirm")
-            order.status = "confirmed"
-        except HTTPException as exc:
-            if exc.status_code != 409:
-                raise
-            # A late payment must be visible to support, never silently fulfilled.
-            order.status = "payment_review"
-            logger.error("Paid order %s needs manual inventory/refund review", id)
-        order.payment_status = PaymentStatus.CONFIRMED
-        db.commit()
-    if order.status == "confirmed":
-        # A failed cart call leaves the payment outbox entry pending for redelivery.
-        post(CART, f"purchases/{id}", {
-            "user_id": order.user_id, "created_at": order.created_at.isoformat(),
-            "quantities": {i.product_id: i.quantity for i in order.items},
-        })
-    return {"state": order.status}
+    return checkout.apply_payment(db, id, payload)
 
 
 @router.patch(
@@ -459,35 +307,4 @@ def cancel_order(
     db: Session = Depends(get_db),
     current_user: TokenData = Depends(get_current_user)
 ):
-    order = db.query(Order).filter(Order.id == id).with_for_update().first()
-    if not order:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found"
-        )
-
-    if order.user_id != current_user.user_id and current_user.role != "ADMIN":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied"
-        )
-
-    if order.status != "pending":
-        raise HTTPException(409, "Only pending orders can be cancelled")
-    post(PRODUCT, f"reservations/{order.id}/release")
-
-    order.status = "cancelled"
-    order.payment_status = PaymentStatus.CANCELLED
-
-    try:
-        db.commit()
-        db.refresh(order)
-        logger.info(f"Order cancelled: id={id}")
-        return order
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Failed to cancel order_id={id}: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to cancel order"
-        )
+    return checkout.cancel(db, id, current_user)

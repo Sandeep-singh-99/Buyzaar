@@ -163,6 +163,7 @@ export function AddProductDialog() {
                   id="product_price"
                   type="number"
                   min="0"
+                  max="99999999.99"
                   step="0.01"
                   placeholder="0.00"
                   required
@@ -175,7 +176,9 @@ export function AddProductDialog() {
                 <Input
                   id="sales_price"
                   type="number"
-                  min="0"
+                  required
+                  min="0.01"
+                  max="99999999.99"
                   step="0.01"
                   placeholder="0.00"
                   value={formData.sales_price}

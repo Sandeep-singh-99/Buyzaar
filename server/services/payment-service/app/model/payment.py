@@ -30,3 +30,12 @@ class CheckoutJob(Base):
     __tablename__ = "checkout_jobs"
     order_id = Column(String, primary_key=True)
     due_at = Column(DateTime, index=True, nullable=False)
+
+
+class AttemptEvent(Base):
+    """Distinct signed status notifications for each Cashfree payment attempt."""
+    __tablename__ = "payment_attempt_events"
+    order_id = Column(String, primary_key=True)
+    attempt_id = Column(String, primary_key=True)
+    status = Column(String, primary_key=True)
+    received_at = Column(DateTime, nullable=False, default=datetime.utcnow)

@@ -1,3 +1,4 @@
+import { finishCheckout } from '@/lib/checkout';
 import { useEffect } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { CheckCircle2, ShoppingBag, FileText, Loader2, XCircle } from 'lucide-react';
@@ -19,11 +20,14 @@ export default function PaymentSuccess() {
   const confirmed = settled && ['confirmed', 'shipped', 'delivered'].includes(orderDetails?.status ?? '');
 
   useEffect(() => {
+    if (validId && !isError && (verifyData?.status === 'SUCCESS' || verifyData?.status === 'FAILED')) {
+      finishCheckout(orderId);
+    }
     if (settled) {
       queryClient.invalidateQueries({ queryKey: ['user-order-history'] });
       queryClient.invalidateQueries({ queryKey: ['cart'] });
     }
-  }, [settled, queryClient]);
+  }, [settled, queryClient, verifyData?.status, validId, isError, orderId]);
 
   if (isVerifying || isOrderLoading) {
     return (
@@ -74,10 +78,11 @@ export default function PaymentSuccess() {
               <XCircle className="w-10 h-10" />
             </div>
             <CardTitle className="text-2xl font-bold text-destructive">
-              Verification Failed
+              {validId ? "Payment unsuccessful" : "Invalid order link"}
             </CardTitle>
             <p className="text-sm text-muted-foreground mt-1">
-              We could not verify your payment status for this order.
+              {validId ? "This payment session has ended. Return to your cart to start a new checkout." :
+                "Open your order history to check your latest payment."}
             </p>
           </CardHeader>
 
@@ -99,8 +104,8 @@ export default function PaymentSuccess() {
 
           <CardFooter className="flex flex-col sm:flex-row gap-3 pb-8">
             <Button asChild variant="outline" className="w-full">
-              <Link to="/products">
-                <ShoppingBag className="mr-2 h-4 w-4" /> View Products
+              <Link to="/cart">
+                <ShoppingBag className="mr-2 h-4 w-4" /> Return to cart
               </Link>
             </Button>
             <Button asChild className="w-full">

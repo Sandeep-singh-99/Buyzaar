@@ -1,4 +1,6 @@
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
+import { checkoutIdentity } from "@/lib/checkout";
+import { useAppSelector } from "@/hooks/hooks";
 import { axiosClient } from "./axiosClient";
 import { AxiosError } from "axios";
 import { toast } from "sonner";
@@ -30,10 +32,22 @@ interface TotalRevenueResponse {
   POST /orders - Create order and initiate Cashfree session
  */
 export const createOrder = async (
-  payload: IOrderCreatePayload
+  payload: IOrderCreatePayload, userId: string
 ): Promise<IOrderCreateResponse> => {
-  const response = await axiosClient.post<IOrderCreateResponse>("/orders", payload);
-  return response.data;
+  const identity = await checkoutIdentity(userId, payload);
+  try {
+    const { data } = await axiosClient.post<IOrderCreateResponse>("/orders", payload, {
+      headers: { "Idempotency-Key": identity.key },
+    });
+    identity.remember(data.order.id);
+    return data;
+  } catch (error) {
+    // Preserve the key on timeouts and 5xx responses where the order may already exist.
+    if (error instanceof AxiosError && [404, 409, 422].includes(error.response?.status ?? 0)) {
+      identity.discard();
+    }
+    throw error;
+  }
 };
 
 /**
@@ -49,11 +63,13 @@ export const getOrderDetails = async (orderId: string): Promise<IOrderResponse> 
   Executes order creation + Cashfree checkout redirect
  */
 export const useCheckout = () => {
+  const userId = useAppSelector(state => state.auth.user?.id);
   const queryClient = useQueryClient();
 
-  return useMutation<IOrderCreateResponse, AxiosError<ApiErrorResponse>, IOrderCreatePayload>({
+  return useMutation<IOrderCreateResponse, Error, IOrderCreatePayload>({
     mutationFn: async (payload: IOrderCreatePayload) => {
-      return await createOrder(payload);
+      if (!userId) throw new Error("Sign in to continue checkout.");
+      return createOrder(payload, userId);
     },
     onMutate: () => {
       toast.loading("Redirecting to Secure Payment...", { id: "checkout-toast" });
@@ -80,14 +96,22 @@ export const useCheckout = () => {
           toast.error("Failed to initialize Cashfree Payment Gateway. Please try again.");
         }
       } else {
-        toast.error("Payment session could not be established. Please try again.");
+        window.location.assign("/order-confirmation?order_id=" + encodeURIComponent(data.order.id));
       }
 
       queryClient.invalidateQueries({ queryKey: ["cart"] });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
     },
-    onError: (error: AxiosError<ApiErrorResponse>) => {
+    onError: (error) => {
       toast.dismiss("checkout-toast");
+      if (!(error instanceof AxiosError)) {
+        toast.error(error.message);
+        return;
+      }
+      if (error.response?.status === 503 || !error.response) {
+        toast.error("Checkout could not be reached. Retry with the same details to resume safely.");
+        return;
+      }
       const errorMessage =
         error.response?.data?.detail ||
         error.response?.data?.message ||

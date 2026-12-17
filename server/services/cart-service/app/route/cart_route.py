@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from fastapi.encoders import jsonable_encoder
 import json
 from shared.redis.client import get_redis
+from shared.money import rupees
 from shared.config import CACHE_TTL_CART
 from app.db.db import get_db
 from app.schema.cart_schema import CartItem, CartItemResponse, CartItemDeleteRequest
@@ -68,7 +69,7 @@ async def add_cart_item(
         user_id=current_user.user_id,
         product_id=cart_item.product_id,
         quantity=cart_item.quantity,
-        price=response.json()["sales_price"],
+        price=rupees(response.json()["sales_price"]),
     )
 
     db.add(new_cart_item)
@@ -126,7 +127,8 @@ async def get_cart_items(
         if not product:
             continue
 
-        subtotal = item.quantity * item.price
+        unit_price = rupees(product["sales_price"])
+        subtotal = item.quantity * unit_price
         total_price += subtotal
 
         result.append(
@@ -134,7 +136,7 @@ async def get_cart_items(
                 "cart_id": item.id,
                 "product_id": item.product_id,
                 "quantity": item.quantity,
-                "price": item.price,
+                "price": unit_price,
                 "subtotal": subtotal,
                 "product": product,
             }

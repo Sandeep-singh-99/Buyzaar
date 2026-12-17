@@ -1,3 +1,4 @@
+import { linePaise } from "@/lib/checkout";
 import { Link } from "react-router-dom";
 import { Trash2 } from "lucide-react";
 import type { ICartItem } from "@/types/product";
@@ -79,7 +80,7 @@ export function CartItemCard({ item }: { item: ICartItem }) {
           <div className="flex items-center gap-4">
             <span className="font-semibold hidden sm:inline-block">
               Total:{" "}
-              {Number(product.sales_price * quantity).toLocaleString("en-IN", {
+              {(linePaise(item) / 100).toLocaleString("en-IN", {
                 style: "currency",
                 currency: "INR",
               })}

@@ -13,8 +13,8 @@ def post(service, path, payload=None):
     try:
         response = httpx.post(f"{service}/internal/{path}", json=payload,
                               headers=headers_for("ORDER"), timeout=20)
-        if response.status_code == 409:
-            raise HTTPException(409, response.json()["detail"])
+        if response.status_code == 409 or (service == PRODUCT and response.status_code == 404):
+            raise HTTPException(response.status_code, response.json()["detail"])
         response.raise_for_status()
         return response.json()
     except httpx.HTTPError as exc:

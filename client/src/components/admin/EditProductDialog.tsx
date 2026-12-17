@@ -183,6 +183,7 @@ export function EditProductDialog({ product, open, onOpenChange }: EditProductDi
                   id="product_price"
                   type="number"
                   min="0"
+                  max="99999999.99"
                   step="0.01"
                   placeholder="0.00"
                   required
@@ -195,7 +196,9 @@ export function EditProductDialog({ product, open, onOpenChange }: EditProductDi
                 <Input
                   id="sales_price"
                   type="number"
-                  min="0"
+                  required
+                  min="0.01"
+                  max="99999999.99"
                   step="0.01"
                   placeholder="0.00"
                   value={formData.sales_price}

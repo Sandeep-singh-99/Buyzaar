@@ -1,3 +1,5 @@
+from decimal import Decimal
+from shared.money import MAX_AMOUNT, rupees
 from fastapi import APIRouter, HTTPException, Depends, status, UploadFile, status, Request, File, Form, Query
 from typing import Optional, List
 from sqlalchemy import or_, func
@@ -25,8 +27,8 @@ async def create_product(
     request: Request,
     product_name: str = Form(...),
     product_brand: str = Form(...),
-    product_price: float = Form(..., ge=0.0),
-    sales_price: float = Form(..., ge=0.0),
+    product_price: Decimal = Form(..., ge=0, le=MAX_AMOUNT),
+    sales_price: Decimal = Form(..., ge=Decimal("0.01"), le=MAX_AMOUNT),
     product_description: str = Form(...),
     product_details: str = Form(...),
     product_category: str = Form(...),
@@ -44,8 +46,8 @@ async def create_product(
         new_product = Product(
             product_name=product_name,
             product_brand=product_brand,
-            product_price=product_price,
-            sales_price=sales_price,
+            product_price=rupees(product_price),
+            sales_price=rupees(sales_price),
             product_description=product_description,
             product_details=product_details,
             product_category=product_category
@@ -112,8 +114,8 @@ async def create_product(
 def get_products(
     db: Session = Depends(get_db),
     category: Optional[str] = Query(None),
-    min_price: Optional[float] = Query(None, ge=0),
-    max_price: Optional[float] = Query(None, ge=0),
+    min_price: Optional[Decimal] = Query(None, ge=0),
+    max_price: Optional[Decimal] = Query(None, ge=0),
     search: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     limit: int = Query(10, le=100)
@@ -265,8 +267,8 @@ async def update_product(
     restock: int = Form(0, ge=0, le=2147483647),
     product_name: Optional[str] = Form(None),
     product_brand: Optional[str] = Form(None),
-    product_price: Optional[float] = Form(None, ge=0.0),
-    sales_price: Optional[float] = Form(None, ge=0.0),
+    product_price: Optional[Decimal] = Form(None, ge=0, le=MAX_AMOUNT),
+    sales_price: Optional[Decimal] = Form(None, ge=Decimal("0.01"), le=MAX_AMOUNT),
     product_description: Optional[str] = Form(None),
     product_details: Optional[str] = Form(None),
     product_category: Optional[str] = Form(None),
@@ -285,8 +287,8 @@ async def update_product(
         update_inventory(db, product_id, stock, expected_stock, restock)
     if product_name is not None: product.product_name = product_name
     if product_brand is not None: product.product_brand = product_brand
-    if product_price is not None: product.product_price = product_price
-    if sales_price is not None: product.sales_price = sales_price
+    if product_price is not None: product.product_price = rupees(product_price)
+    if sales_price is not None: product.sales_price = rupees(sales_price)
     if product_description is not None: product.product_description = product_description
     if product_details is not None: product.product_details = product_details
     if product_category is not None: product.product_category = product_category
@@ -403,8 +405,8 @@ def get_related_products(product_id: str, db: Session = Depends(get_db)):
 def get_products_by_category(
     category_name: str,
     categories: Optional[str] = Query(None),
-    min_price: Optional[float] = Query(None, ge=0),
-    max_price: Optional[float] = Query(None, ge=0),
+    min_price: Optional[Decimal] = Query(None, ge=0),
+    max_price: Optional[Decimal] = Query(None, ge=0),
     sort_by: Optional[str] = Query("featured"),
     page: int = Query(1, ge=1),
     limit: int = Query(8, le=100),

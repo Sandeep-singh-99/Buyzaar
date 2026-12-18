@@ -2,6 +2,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 
+from shared.observability import reference, request_id
 from fastapi import HTTPException
 
 from app.core.cashfree import CashfreeClient, validate_order
@@ -47,6 +48,19 @@ async def reconcile(order_id):
 
 
 async def process_job(order_id):
+    with SessionLocal() as db:
+        job = db.get(CheckoutJob, order_id)
+        token = reference.set(request_id(job.request_id if job else None))
+    try:
+        await run_job(order_id)
+    except Exception as exc:
+        logger.warning("Checkout retry request_id=%s error=%s", reference.get(), type(exc).__name__)
+        raise
+    finally:
+        reference.reset(token)
+
+
+async def run_job(order_id):
     with SessionLocal() as db:
         payment = db.query(Payment).filter_by(order_id=order_id).one()
         pending = payment.status == PaymentStatus.PENDING

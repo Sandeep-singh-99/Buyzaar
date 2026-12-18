@@ -1,3 +1,5 @@
+from shared.observability import install
+from app.monitoring import snapshot
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -18,6 +20,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
+    expose_headers=["X-Request-ID"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -44,3 +47,5 @@ async def read_root():
 @app.get("/health", tags=["health"])
 async def health_check():
     return {"status": "healthy", "service": "Order Service"}
+
+install(app, "order-service", snapshot)

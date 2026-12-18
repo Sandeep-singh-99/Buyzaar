@@ -108,8 +108,11 @@ export const useCheckout = () => {
         toast.error(error.message);
         return;
       }
+      const ref = error.response?.headers["x-request-id"];
+      const support = typeof ref === "string" && /^[0-9a-f]{32}$/.test(ref)
+        ? { description: "Support reference: " + ref } : undefined;
       if (error.response?.status === 503 || !error.response) {
-        toast.error("Checkout could not be reached. Retry with the same details to resume safely.");
+        toast.error("Checkout could not be reached. Retry with the same details to resume safely.", support);
         return;
       }
       const errorMessage =
@@ -118,7 +121,7 @@ export const useCheckout = () => {
         error.response?.data?.error ||
         error.message ||
         "Something went wrong while processing your order.";
-      toast.error(typeof errorMessage === "string" ? errorMessage : "Check your shipping details and cart quantities.");
+      toast.error(typeof errorMessage === "string" ? errorMessage : "Check your shipping details and cart quantities.", support);
     },
   });
 };

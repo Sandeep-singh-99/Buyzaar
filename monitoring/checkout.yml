@@ -1,0 +1,23 @@
+groups:
+  - name: checkout
+    rules:
+      - alert: UndeliveredPaymentResults
+        expr: buyzaar_undelivered_results > 0
+        for: 2m
+        annotations:
+          summary: Payment results await delivery
+      - alert: LongPendingOrders
+        expr: buyzaar_long_pending_orders > 0
+        for: 2m
+        annotations:
+          summary: Orders pending longer than 20 minutes
+      - alert: PaidOrdersAwaitingConfirmation
+        expr: buyzaar_paid_awaiting_ack > 0 or buyzaar_paid_orders_in_review > 0
+        for: 2m
+        annotations:
+          summary: Paid orders need confirmation or review
+      - alert: CheckoutMonitoringUnavailable
+        expr: up{job="buyzaar"} == 0
+        for: 2m
+        annotations:
+          summary: Service metrics unavailable

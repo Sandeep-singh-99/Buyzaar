@@ -76,6 +76,9 @@ def stack(tmp_path_factory):
                 if name == "payment":
                     app.include_router(route.webhook_router)
                     services.worker = import_module("app.core.recovery")
+                from shared.observability import install
+                snapshot = import_module("app.monitoring").snapshot if name in ("order", "payment") else None
+                install(app, name, snapshot)
                 setattr(services, name, SimpleNamespace(client=TestClient(app), route=route,
                         db=db.SessionLocal, model=import_module(f"app.model.{name}")))
                 sys.path.remove(str(path))
@@ -159,10 +162,11 @@ def test_payment_recovery(stack, monkeypatch, outcome):
         return response.json()
 
     monkeypatch.setattr(order.route.checkout, "post", call)
-    request_key = {"Idempotency-Key": str(uuid4())}
+    request_key = {"Idempotency-Key": str(uuid4()), "X-Request-ID": uuid4().hex}
     response = order.client.post("/orders", headers=request_key, json={"items": [{"product_id": key, "quantity": 1}],
                                                    "user_id": "other", "amount": 1})
     assert response.status_code == 201, response.text
+    assert response.headers["x-request-id"] == request_key["X-Request-ID"]
     oid = response.json()["order"]["id"]
     assert create.await_args.kwargs["amount"] == 12.5
     assert create.await_args.kwargs["user_id"] == "buyer"
@@ -213,6 +217,9 @@ def test_payment_recovery(stack, monkeypatch, outcome):
     assert order.client.get("/orders/" + oid).json()["status"] == "pending"
 
     async def deliver(body):
+        from shared.observability import reference
+        if pay.client.post(verify).json()["sync_pending"]:
+            assert reference.get() == request_key["X-Request-ID"]
         response = order.client.post(f"/internal/orders/{oid}/payment-status",
                                      headers=headers_for("PAYMENT"), json=body)
         if response.status_code == 409:
@@ -388,3 +395,67 @@ def test_legacy_prices_migrate_to_decimal(stack):
         assert item.sales_price == Decimal("1.01")
     with stack.cart.db() as db:
         assert db.get(stack.cart.model.Cart, "legacy").price == Decimal("1.01")
+
+
+def test_checkout_monitoring(stack):
+    from datetime import timezone
+    order, payment = stack.order, stack.payment
+    key = str(uuid4())
+    with order.db() as db:
+        db.add(order.model.Order(id=key, order_number=key, user_id="metrics", total_amount=1,
+            status="pending", created_at=datetime.now(timezone.utc) - timedelta(minutes=21)))
+        db.commit()
+    response = order.client.get("/internal/metrics", headers={"X-Request-ID":"invalid"})
+    assert len(response.headers["x-request-id"]) == 32
+    assert "buyzaar_long_pending_orders 1" in response.text.splitlines()
+    with payment.db() as db:
+        db.add(payment.model.Payment(order_id=key, user_id="metrics", amount=1,
+                                     status=payment.model.PaymentStatus.SUCCESS))
+        db.add(payment.model.CheckoutJob(order_id=key, due_at=datetime.utcnow()+timedelta(minutes=1),
+                                         result_since=datetime.utcnow()-timedelta(minutes=3)))
+        db.commit()
+    metrics = payment.client.get("/internal/metrics").text.splitlines()
+    assert "buyzaar_undelivered_results 1" in metrics
+    assert "buyzaar_paid_awaiting_ack 1" in metrics
+
+
+def test_legacy_unreserved_order_failure_and_request_id(stack, monkeypatch):
+    from shared.internal import headers_for
+    product, order, pay = stack.product, stack.order, stack.payment
+    oid = str(uuid4())
+    with order.db() as db:
+        db.add(order.model.Order(id=oid, order_number=oid, user_id="legacy", total_amount=Decimal("10.00"), status="pending"))
+        db.commit()
+    with pay.db() as db:
+        payment = pay.model.Payment(order_id=oid, user_id="legacy", amount=Decimal("10.00"),
+                                    status=pay.model.PaymentStatus.FAILED)
+        db.add(payment)
+        db.add(pay.model.CheckoutJob(order_id=oid, request_id="a" * 32, due_at=datetime.utcnow()))
+        db.flush()
+        pay.route.checkout.payments.queue_result(db, payment, pay.model.PaymentStatus.FAILED)
+        db.commit()
+        assert db.get(pay.model.CheckoutJob, oid).request_id == "a" * 32
+
+    def call(service, path, payload=None):
+        assert service == order.route.checkout.PRODUCT
+        response = product.client.post("/internal/" + path, headers=headers_for("ORDER"), json=payload)
+        if response.status_code == 409:
+            from fastapi import HTTPException
+            raise HTTPException(409, response.json()["detail"])
+        assert response.is_success, response.text
+        return response.json()
+
+    monkeypatch.setattr(order.route.checkout, "post", call)
+
+    async def deliver(body):
+        response = order.client.post(f"/internal/orders/{oid}/payment-status",
+                                     headers=headers_for("PAYMENT"), json=body)
+        assert response.is_success, response.text
+        return response.json()["state"]
+
+    monkeypatch.setattr(stack.worker, "deliver", deliver)
+    asyncio.run(stack.worker.process_job(oid))
+    with order.db() as db:
+        updated = db.get(order.model.Order, oid)
+        assert updated.status == "payment_failed"
+        assert updated.payment_status == order.model.PaymentStatus.CANCELLED

@@ -11,6 +11,7 @@ for path in [server_dir, services_dir, service_dir]:
     if path not in sys.path:
         sys.path.insert(0, path)
 
+from shared.observability import install
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -29,6 +30,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
+    expose_headers=["X-Request-ID"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -49,3 +51,5 @@ async def health_check():
         "status": "ok",
         "service": "recommendation-service"
     }
+
+install(app, "recommendation-service")

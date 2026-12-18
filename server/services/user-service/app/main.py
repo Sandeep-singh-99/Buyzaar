@@ -1,3 +1,4 @@
+from shared.observability import install
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
@@ -19,6 +20,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins="http://localhost:5173",
     allow_credentials=True,
+    expose_headers=["X-Request-ID"],
     allow_methods=["*"],
     allow_headers=["*"]
 )
@@ -37,3 +39,5 @@ def read_root():
 @app.get("/health", tags=["health"])
 def health_check():
     return {"status": "healthy"}
+
+install(app, "user-service")

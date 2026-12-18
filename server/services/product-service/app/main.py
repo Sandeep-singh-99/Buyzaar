@@ -1,3 +1,4 @@
+from shared.observability import install
 from fastapi import FastAPI
 from app.inventory import router as inventory_router
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,6 +17,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
+    expose_headers=["X-Request-ID"],
     allow_methods=["*"],
     allow_headers=["*"]
 )
@@ -35,3 +37,5 @@ async def root():
 @app.get("/health", tags=["health"])
 def health_check():
     return {"status": "healthy"}
+
+install(app, "product-service")

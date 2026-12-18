@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 
+from shared.observability import reference
 from sqlalchemy.dialects.postgresql import insert
 
 from app.model.payment import AttemptEvent, CheckoutJob, Payment, PaymentStatus
@@ -14,7 +15,7 @@ def stage_checkout(db, order_id, payload):
     payment = Payment(order_id=order_id, user_id=payload.user_id, amount=payload.amount,
                       provider="cashfree", status=PaymentStatus.PENDING)
     db.add(payment)
-    db.add(CheckoutJob(order_id=order_id, due_at=datetime.utcnow() + timedelta(minutes=1)))
+    db.add(CheckoutJob(order_id=order_id, request_id=reference.get(), due_at=datetime.utcnow() + timedelta(minutes=1)))
     return payment
 
 
@@ -28,4 +29,11 @@ def record_attempt(db, order_id, event):
 
 def queue_result(db, payment, status):
     payment.status = status
-    db.merge(CheckoutJob(order_id=payment.order_id, due_at=datetime.utcnow()))
+    now = datetime.utcnow()
+    job = db.get(CheckoutJob, payment.order_id)
+    if job:
+        job.result_since = job.result_since or now
+        job.due_at = now
+    else:
+        db.add(CheckoutJob(order_id=payment.order_id, request_id=reference.get() or None,
+                           result_since=now, due_at=now))

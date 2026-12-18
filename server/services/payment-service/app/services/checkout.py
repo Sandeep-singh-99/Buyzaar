@@ -1,4 +1,6 @@
 import json
+from shared.observability import logger, reference
+from app.model.payment import CheckoutJob
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -66,6 +68,10 @@ async def webhook(db, raw, headers):
         raise HTTPException(400, "Invalid payment notification")
     if not payments.find(db, order_id):
         raise HTTPException(404, "Unknown payment")
+    job = db.get(CheckoutJob, order_id)
+    if job and job.request_id:
+        logger.info(json.dumps({"event": "cashfree_webhook", "request_id": reference.get(),
+                                "checkout_reference": job.request_id}))
     payments.record_attempt(db, order_id, event)
     db.commit()
     # The webhook triggers a server-to-server check of the full order and currency.

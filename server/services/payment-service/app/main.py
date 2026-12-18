@@ -2,6 +2,8 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from app.core.recovery import run_worker
 import logging
+from shared.observability import install
+from app.monitoring import snapshot
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.route.payment_route import router as payment_router, webhook_router
@@ -34,6 +36,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
+    expose_headers=["X-Request-ID"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -50,3 +53,5 @@ def health_check():
 @app.get("/")
 def root():
     return {"service": "Payment Service API", "status": "running"}
+
+install(app, "payment-service", snapshot)

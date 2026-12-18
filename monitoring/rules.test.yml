@@ -1,0 +1,45 @@
+rule_files: [checkout.yml]
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: buyzaar_undelivered_results
+        values: '1+0x5 0'
+      - series: buyzaar_long_pending_orders
+        values: '1+0x5 0'
+      - series: buyzaar_paid_orders_in_review
+        values: '1+0x5 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: UndeliveredPaymentResults
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: UndeliveredPaymentResults
+        exp_alerts:
+          - exp_annotations:
+              summary: Payment results await delivery
+      - eval_time: 3m
+        alertname: UndeliveredPaymentResults
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: LongPendingOrders
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: LongPendingOrders
+        exp_alerts:
+          - exp_annotations:
+              summary: Orders pending longer than 20 minutes
+      - eval_time: 3m
+        alertname: LongPendingOrders
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: PaidOrdersAwaitingConfirmation
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PaidOrdersAwaitingConfirmation
+        exp_alerts:
+          - exp_annotations:
+              summary: Paid orders need confirmation or review
+      - eval_time: 3m
+        alertname: PaidOrdersAwaitingConfirmation
+        exp_alerts: []

@@ -2,6 +2,7 @@
 import os
 from hmac import compare_digest
 
+from shared.observability import reference
 from fastapi import Header, HTTPException
 
 
@@ -9,7 +10,7 @@ def headers_for(caller: str):
     token = os.getenv(f"{caller}_INTERNAL_TOKEN", "")
     if len(token) < 32:
         raise HTTPException(503, "Internal authentication is not configured")
-    return {"X-Service-Token": token}
+    return {"X-Service-Token": token, "X-Request-ID": reference.get()}
 
 
 def require_service(caller: str):

@@ -29,6 +29,8 @@ class CheckoutJob(Base):
     """One durable provider check or undelivered result per checkout."""
     __tablename__ = "checkout_jobs"
     order_id = Column(String, primary_key=True)
+    request_id = Column(String(32))
+    result_since = Column(DateTime)
     due_at = Column(DateTime, index=True, nullable=False)
 
 

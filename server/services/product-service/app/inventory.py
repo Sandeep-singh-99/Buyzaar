@@ -130,6 +130,8 @@ def finish(order_id: UUID, action: str, db: Session = Depends(get_db)):
     rows = db.query(Reservation).filter_by(order_id=str(order_id)).order_by(
         Reservation.product_id).with_for_update().all()
     if not rows:
+        if action == "release":
+            return {"state": "release"}
         raise HTTPException(409, "No reservation")
     if rows[0].state == action:
         return {"state": action}

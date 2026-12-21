@@ -1,4 +1,5 @@
 .env
+.venv/
 
 node_modules/
 
@@ -9,3 +10,7 @@ BACKEND_SYSTEM_DESIGN.md
 PORTFOLIO.md
 
 P2_TESTING.md
+
+P3_TESTING.md
+
+RESUME_METRICS.md
